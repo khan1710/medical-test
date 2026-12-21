@@ -82,6 +82,8 @@
   .option.wrong .txt{color:#ffc9cf}
   .option.dim{opacity:.55}
   .option:disabled{cursor:default}
+  /* Скрываем буквы A/B/C/D визуально */
+  .option .badge{display:none}
   .feedback{margin-top:14px}
   .fb{padding:11px 14px;border-radius:12px;font-size:14px;line-height:1.45;animation:fade .25s ease}
   .fb.ok{background:rgba(34,224,138,.1);border:1px solid rgba(34,224,138,.4);color:#a8f7d0}
@@ -223,7 +225,7 @@
   <div class="modal-content">
     <h3>Вставить текст с вопросами</h3>
     <textarea id="pasteArea" placeholder="1. Текст вопроса?&#10;A) Вариант A&#10;B) Вариант B&#10;C) Вариант C&#10;D) Вариант D&#10;Ответ: C&#10;&#10;2. Следующий вопрос...&#10;A) ...&#10;B) ...&#10;C) ...&#10;D) ...&#10;Ответ: A"></textarea>
-    <div class="modal-hint">Номер вопроса → варианты A–D → строка <code>Ответ: X</code>. Маркеры страниц и таймкоды вырезаются автоматически.</div>
+    <div class="modal-hint">Номер вопроса → варианты A–D → строка <code>Ответ: X</code>. Маркеры страниц и таймкоды вырезаются автоматически. Варианты ответов будут перемешаны, а буквы скрыты.</div>
     <div class="controls">
       <button class="btn primary" id="pasteLoad">Загрузить</button>
       <button class="btn ghost" id="pasteClose">Отмена</button>
@@ -270,6 +272,25 @@ function classify(text){
 }
 
 /* ============================================================
+   ПЕРЕМЕШИВАНИЕ ВАРИАНТОВ ОТВЕТА
+   (правильный индекс отслеживается через перестановку индексов)
+   ============================================================ */
+function shuffleQuestionOptions(q){
+  const n = q.o.length;
+  if (n < 2) return q;
+  const idx = q.o.map((_, i) => i);
+  for (let i = n - 1; i > 0; i--){
+    const j = Math.floor(Math.random() * (i + 1));
+    [idx[i], idx[j]] = [idx[j], idx[i]];
+  }
+  return {
+    ...q,
+    o: idx.map(i => q.o[i]),
+    a: idx.indexOf(q.a)
+  };
+}
+
+/* ============================================================
    СОСТОЯНИЕ
    ============================================================ */
 const LETTERS = ["A","B","C","D"];
@@ -283,11 +304,8 @@ const $ = id => document.getElementById(id);
    ============================================================ */
 function cleanRawText(raw){
   let text = String(raw).replace(/\r\n?/g, '\n');
-  // 1) Маркеры страниц "===== Page 3 [text layer] =====" и любые "==== ... ===="
   text = text.replace(/^[ \t]*={2,}[^\n]*={2,}[ \t]*$/gm, '');
-  // 2) Таймкоды на отдельной строке "22:28"
   text = text.replace(/^[ \t]*\d{1,2}:\d{2}(?::\d{2})?[ \t]*$/gm, '');
-  // 3) Слипшиеся "Ответ: A51." → "Ответ: A\n51."
   text = text.replace(/(Ответ\s*:\s*[ABCDАВСД])\s*(?=\d+[\.\)])/gi, '$1\n');
   return text;
 }
@@ -362,7 +380,8 @@ function toast(message, type='success'){
 
 function loadQuestions(newQuestions, label){
   if (!newQuestions.length){ toast('Не удалось распознать вопросы в файле', 'error'); return false; }
-  questions = newQuestions.map(q => ({...q, subject: classify(q.q)}));
+  // Классифицируем и перемешиваем варианты ответа
+  questions = newQuestions.map(q => shuffleQuestionOptions({...q, subject: classify(q.q)}));
   answers = new Array(questions.length).fill(null);
   currentFilter = 'all';
   filteredIndices = questions.map((_, i) => i);
@@ -488,7 +507,7 @@ function render(){
   const fb = $('feedback');
   if (chosen === null) fb.innerHTML = '';
   else if (chosen === q.a) fb.innerHTML = `<div class="fb ok">✔ Верно!</div>`;
-  else fb.innerHTML = `<div class="fb bad">✘ Неверно. Правильный ответ: ${LETTERS[q.a]}) ${escapeHtml(q.o[q.a])}</div>`;
+  else fb.innerHTML = `<div class="fb bad">✘ Неверно. Правильный ответ: ${escapeHtml(q.o[q.a])}</div>`;
 
   $('prevBtn').disabled = (pos === 0);
   $('nextBtn').disabled = (pos === totalFiltered - 1);
@@ -620,8 +639,8 @@ function finish(){
       const subj = SUBJECTS[m.q.subject] || SUBJECTS.internal;
       d.innerHTML = `
         <div class="qt">${m.idx + 1}. ${escapeHtml(m.q.q)} <span class="subject-badge" data-color="${subj.color}" style="margin-left:6px">${subj.name}</span></div>
-        <div class="wr">${m.given === null ? 'Ваш ответ: — (нет ответа)' : `Ваш ответ: ${LETTERS[m.given]}) ${escapeHtml(m.q.o[m.given])}`}</div>
-        <div class="cr">Правильно: ${LETTERS[m.q.a]}) ${escapeHtml(m.q.o[m.q.a])}</div>`;
+        <div class="wr">${m.given === null ? 'Ваш ответ: — (нет ответа)' : `Ваш ответ: ${escapeHtml(m.q.o[m.given])}`}</div>
+        <div class="cr">Правильно: ${escapeHtml(m.q.o[m.q.a])}</div>`;
       mBox.appendChild(d);
     });
   }
@@ -632,6 +651,8 @@ function finish(){
 
 function restart(){
   if (!questions.length){ showEmptyState(); return; }
+  // Перемешиваем варианты заново
+  questions = questions.map(shuffleQuestionOptions);
   answers = new Array(questions.length).fill(null); pos = 0;
   $('resultCard').classList.add('hidden'); $('layout').classList.remove('hidden');
   clearSavedProgress(); render(); window.scrollTo({top:0, behavior:'smooth'});
